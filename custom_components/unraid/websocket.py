@@ -156,11 +156,11 @@ class UnraidWebSocketManager:
                 continue
             self.container_stats.stats[stats.id] = stats
 
-            # Push updated data to the system coordinator so entities refresh
+            # Refresh entities only. async_set_updated_data() would also restart the
+            # poll timer, and stats arrive faster than the poll interval, so the
+            # server would never be polled again while a container is running.
             if self._system_coordinator.data is not None:
-                self._system_coordinator.async_set_updated_data(
-                    self._system_coordinator.data
-                )
+                self._system_coordinator.async_update_listeners()
 
     async def _handle_ups_updates(self) -> None:
         """Process UPS state subscription and trigger system refresh."""

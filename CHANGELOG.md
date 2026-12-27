@@ -9,6 +9,12 @@ and this project adheres to [Calendar Versioning](https://calver.org/) (YYYY.MM.
 
 No unreleased changes yet.
 
+## [2026.4.3] - 2026-12-27
+
+### Fixed
+
+- **CPU, RAM, temperature and notification sensors freezing**: Live container stats restarted the 30-second poll timer every time they arrived. With a container running they arrive faster than that, so the server was never polled and polled sensors kept their last value for days. Live stats now only refresh the entities.
+
 ## [2026.4.1] - 2026-04-26
 
 ### Fixed

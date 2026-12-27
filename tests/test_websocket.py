@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+from datetime import timedelta
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from unraid_api.exceptions import (
     UnraidAuthenticationError,
     UnraidConnectionError,
@@ -205,7 +209,54 @@ class TestContainerStatsSubscription:
         manager._running = True
         await manager._handle_container_stats()
 
-        system_coordinator.async_set_updated_data.assert_called()
+        system_coordinator.async_update_listeners.assert_called()
+        # Resets the poll timer, which froze every polled sensor
+        system_coordinator.async_set_updated_data.assert_not_called()
+
+    async def test_container_stats_do_not_block_polling(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Test that polling continues while stats arrive faster than the interval."""
+        polls = 0
+
+        async def update() -> object:
+            nonlocal polls
+            polls += 1
+            return MagicMock()
+
+        coordinator = DataUpdateCoordinator(
+            hass,
+            logging.getLogger(__name__),
+            config_entry=None,
+            name="test",
+            update_method=update,
+            update_interval=timedelta(seconds=30),
+        )
+        await coordinator.async_refresh()
+        listener = MagicMock()
+        unsub = coordinator.async_add_listener(listener)
+
+        async def mock_subscribe() -> Any:
+            yield _make_container_stats("c1")
+
+        api_client = AsyncMock()
+        api_client.subscribe_container_stats = mock_subscribe
+        manager = _make_manager(api_client=api_client, system_coordinator=coordinator)
+        manager._running = True
+
+        # Move the event loop's own clock: the poll timer is scheduled from it
+        real_time = hass.loop.time
+        elapsed = 0
+        with patch.object(hass.loop, "time", lambda: real_time() + elapsed):
+            for _ in range(12):
+                await manager._handle_container_stats()
+                elapsed += 10
+                await asyncio.sleep(0)
+                await hass.async_block_till_done()
+
+        unsub()
+        assert listener.call_count >= 12
+        assert polls >= 3
 
     @pytest.mark.asyncio
     async def test_container_stats_skips_none_id(self) -> None:
@@ -245,7 +296,7 @@ class TestContainerStatsSubscription:
         manager._running = True
         await manager._handle_container_stats()
 
-        system_coordinator.async_set_updated_data.assert_not_called()
+        system_coordinator.async_update_listeners.assert_not_called()
 
 
 # =============================================================================
